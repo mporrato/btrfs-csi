@@ -104,7 +104,7 @@ can't load config: the Go language version used to build golangci-lint is lower 
 Fix by reinstalling it with the correct toolchain:
 
 ```bash
-GOTOOLCHAIN=auto go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
+GOTOOLCHAIN=auto go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 ```
 
 The pre-commit hook passes `GOTOOLCHAIN=auto` to `golangci-lint run`, but that only affects child processes spawned by lint rules — it does not change the version of Go that golangci-lint itself was compiled with. The binary must be rebuilt to pick up a newer toolchain.

@@ -71,7 +71,10 @@ var _ = AfterSuite(func() {
 	if sanityDriver != nil {
 		sanityDriver.Stop()
 		select {
-		case <-sanityErrCh:
+		case err := <-sanityErrCh:
+			if err != nil {
+				GinkgoWriter.Printf("driver Run returned: %v\n", err)
+			}
 		case <-time.After(5 * time.Second):
 		}
 	}
