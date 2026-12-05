@@ -112,7 +112,7 @@ The pre-commit hook passes `GOTOOLCHAIN=auto` to `golangci-lint run`, but that o
 ## Important Context
 
 - This is a **single-node** driver: no `ControllerPublish/Unpublish`, no `NodeStage/Unstage`
-- The btrfs layer uses CLI (`btrfs` command) via `os/exec`, not kernel ioctls
+- The btrfs layer uses CLI (`btrfs` command) via `os/exec`, not kernel ioctls — except `GetQgroupUsage`, which is on the hot path (kubelet polls it per volume every minute) and reads `/sys/fs/btrfs/<fsid>/qgroups/` using two unprivileged ioctls for the fsid/subvolume ID, falling back to the CLI
 - Quota enforcement uses simple quotas (`--simple`) when available, falls back to traditional qgroups
 - All CSI operations must be **idempotent** per the CSI spec
 - Capacity is enforced via qgroup limits, not filesystem-level sizing

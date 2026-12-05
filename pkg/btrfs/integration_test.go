@@ -356,3 +356,36 @@ func TestCrossFilesystemReadonlySnapshot(t *testing.T) {
 		t.Fatal("expected write to readonly snapshot to fail")
 	}
 }
+
+// TestSubvolumeIdentity_MatchesCLI verifies sysfs usage, located via the
+// ioctl-derived fsid and subvolume ID, matches the CLI.
+func TestSubvolumeIdentity_MatchesCLI(t *testing.T) {
+	mnt := setupLoopbackBtrfs(t)
+	subvol := filepath.Join(mnt, "identity-test")
+	m := &RealManager{}
+	if err := m.CreateSubvolume(context.Background(), subvol, CreateSubvolumeOptions{}); err != nil {
+		t.Fatalf("CreateSubvolume: %v", err)
+	}
+
+	if err := m.EnsureQuotaEnabled(context.Background(), mnt); err != nil {
+		t.Fatalf("EnsureQuotaEnabled: %v", err)
+	}
+	if err := m.SetQgroupLimit(context.Background(), subvol, 64*1024*1024); err != nil {
+		t.Fatalf("SetQgroupLimit: %v", err)
+	}
+	fsid, id, err := subvolumeIdentity(subvol)
+	if err != nil {
+		t.Fatalf("subvolumeIdentity: %v", err)
+	}
+	sysUsage, err := readSysfsQgroupUsage(sysfsBtrfsRoot, fsid, id)
+	if err != nil {
+		t.Fatalf("readSysfsQgroupUsage: %v", err)
+	}
+	cliUsage, err := getQgroupUsageCLI(context.Background(), subvol)
+	if err != nil {
+		t.Fatalf("getQgroupUsageCLI: %v", err)
+	}
+	if *sysUsage != *cliUsage {
+		t.Fatalf("sysfs %+v != CLI %+v", *sysUsage, *cliUsage)
+	}
+}
