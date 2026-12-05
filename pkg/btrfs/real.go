@@ -3,6 +3,7 @@ package btrfs
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/google/uuid"
 	"k8s.io/klog/v2"
@@ -270,7 +272,21 @@ func (m *RealManager) RemoveQgroupLimit(ctx context.Context, path string) error 
 	return nil
 }
 
+// GetQgroupUsage reads sysfs; the CLI walks the whole quota tree and kubelet
+// polls this per volume every minute. The CLI is the fallback.
 func (m *RealManager) GetQgroupUsage(ctx context.Context, path string) (*QgroupUsage, error) {
+	fsid, subvolID, err := subvolumeIdentity(path)
+	if err == nil {
+		var usage *QgroupUsage
+		if usage, err = readSysfsQgroupUsage(sysfsBtrfsRoot, fsid, subvolID); err == nil {
+			return usage, nil
+		}
+	}
+	klog.V(4).InfoS("sysfs qgroup usage unavailable, falling back to btrfs CLI", "path", path, "err", err)
+	return getQgroupUsageCLI(ctx, path)
+}
+
+func getQgroupUsageCLI(ctx context.Context, path string) (*QgroupUsage, error) {
 	showOut, err := runCommand(ctx, "btrfs", "subvolume", "show", path)
 	if err != nil {
 		return nil, fmt.Errorf("get subvolume info for %s: %w", path, err)
@@ -291,6 +307,69 @@ func (m *RealManager) GetQgroupUsage(ctx context.Context, path string) (*QgroupU
 		return nil, fmt.Errorf("parse qgroup output for %s: %w", path, err)
 	}
 	return usage, nil
+}
+
+// sysfsBtrfsRoot is where the kernel exposes per-filesystem btrfs state.
+var sysfsBtrfsRoot = "/sys/fs/btrfs"
+
+// readSysfsQgroupUsage reads <root>/<fsid>/qgroups/0_<subvolID>/*.
+// A max_referenced of 0 means no limit, matching QgroupUsage.MaxRfer.
+func readSysfsQgroupUsage(root, fsid string, subvolID uint64) (*QgroupUsage, error) {
+	dir := filepath.Join(root, fsid, "qgroups", fmt.Sprintf("0_%d", subvolID))
+	var vals [3]uint64
+	for i, name := range []string{"referenced", "exclusive", "max_referenced"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: fixed sysfs layout, IDs from the kernel
+		if err != nil {
+			return nil, err
+		}
+		if vals[i], err = strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64); err != nil {
+			return nil, fmt.Errorf("parse %s/%s: %w", dir, name, err)
+		}
+	}
+	return &QgroupUsage{Referenced: vals[0], Exclusive: vals[1], MaxRfer: vals[2]}, nil
+}
+
+// ioctl numbers from linux/btrfs.h: _IOR(0x94, 31, 1024) and _IOWR(0x94, 18, 4096).
+const (
+	btrfsIocFsInfo    = 0x8400941f
+	btrfsIocInoLookup = 0xd0009412
+	btrfsFirstFreeOID = 256 // inode number of every subvolume's root directory
+)
+
+// subvolumeIdentity returns the filesystem UUID and subvolume ID of the
+// subvolume containing path. Both ioctls are unprivileged and cheap.
+var subvolumeIdentity = func(path string) (string, uint64, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: driver-managed subvolume path
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+
+	// struct btrfs_ioctl_fs_info_args: max_id u64, num_devices u64, fsid [16]u8, ...
+	var fsInfo [1024]byte
+	if err := btrfsIoctl(f.Fd(), btrfsIocFsInfo, fsInfo[:]); err != nil {
+		return "", 0, fmt.Errorf("BTRFS_IOC_FS_INFO %s: %w", path, err)
+	}
+
+	// struct btrfs_ioctl_ino_lookup_args: treeid u64, objectid u64, name [4080]u8.
+	// treeid=0 asks the kernel to fill in the subvolume ID of the open fd.
+	var lookup [4096]byte
+	binary.NativeEndian.PutUint64(lookup[8:16], btrfsFirstFreeOID)
+	if err := btrfsIoctl(f.Fd(), btrfsIocInoLookup, lookup[:]); err != nil {
+		return "", 0, fmt.Errorf("BTRFS_IOC_INO_LOOKUP %s: %w", path, err)
+	}
+	return uuid.UUID(fsInfo[16:32]).String(), binary.NativeEndian.Uint64(lookup[0:8]), nil
+}
+
+// btrfsIoctl issues ioctl req on fd with buf as the in/out argument struct.
+// buf must be exactly the size encoded in req.
+func btrfsIoctl(fd, req uintptr, buf []byte) error {
+	// The uintptr conversion must stay inside the Syscall call (unsafe.Pointer rule 4).
+	//nolint:gosec // G103: buf is a Go-owned array sized to the kernel struct
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // btrfsSuperMagic is the magic number for btrfs filesystems (from Linux kernel).

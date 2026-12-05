@@ -31,8 +31,8 @@ func TestControllerGetCapabilities(t *testing.T) {
 		csi.ControllerServiceCapability_RPC_GET_VOLUME:             false,
 	}
 
-	for _, cap := range resp.Capabilities {
-		rpc := cap.GetRpc()
+	for _, capability := range resp.Capabilities {
+		rpc := capability.GetRpc()
 		if rpc == nil {
 			continue
 		}
@@ -43,9 +43,9 @@ func TestControllerGetCapabilities(t *testing.T) {
 		}
 	}
 
-	for cap, found := range want {
+	for capability, found := range want {
 		if !found {
-			t.Errorf("missing capability: %v", cap)
+			t.Errorf("missing capability: %v", capability)
 		}
 	}
 }

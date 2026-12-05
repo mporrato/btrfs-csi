@@ -76,7 +76,7 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              cpu: 40m
+              cpu: 200m  # headroom for btrfs send/receive during cross-pool clones
               memory: 128Mi
           volumeMounts:
             - name: socket-dir

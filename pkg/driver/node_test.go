@@ -305,8 +305,8 @@ func TestNodeGetCapabilities(t *testing.T) {
 		csi.NodeServiceCapability_RPC_EXPAND_VOLUME:    false,
 	}
 
-	for _, cap := range resp.GetCapabilities() {
-		if rpc := cap.GetRpc(); rpc != nil {
+	for _, capability := range resp.GetCapabilities() {
+		if rpc := capability.GetRpc(); rpc != nil {
 			if _, expected := want[rpc.GetType()]; expected {
 				want[rpc.GetType()] = true
 			}

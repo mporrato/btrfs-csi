@@ -34,8 +34,8 @@ func TestGetPluginCapabilities(t *testing.T) {
 
 	foundController := false
 	foundAccessibility := false
-	for _, cap := range resp.GetCapabilities() {
-		if svc := cap.GetService(); svc != nil {
+	for _, capability := range resp.GetCapabilities() {
+		if svc := capability.GetService(); svc != nil {
 			switch svc.GetType() {
 			case csi.PluginCapability_Service_CONTROLLER_SERVICE:
 				foundController = true

@@ -219,8 +219,8 @@ func isConfirmableCapability(c *csi.VolumeCapability) bool {
 // isSupportedCapabilities returns true if all capabilities can be confirmed
 // (i.e., mount access type and supported access modes).
 func isSupportedCapabilities(caps []*csi.VolumeCapability) bool {
-	for _, cap := range caps {
-		if !isConfirmableCapability(cap) {
+	for _, capability := range caps {
+		if !isConfirmableCapability(capability) {
 			return false
 		}
 	}
@@ -248,8 +248,8 @@ func validateCreateVolumeCapabilities(caps []*csi.VolumeCapability) error {
 	if len(caps) == 0 {
 		return status.Error(codes.InvalidArgument, "volume capabilities are required")
 	}
-	for _, cap := range caps {
-		if !isConfirmableCapability(cap) {
+	for _, capability := range caps {
+		if !isConfirmableCapability(capability) {
 			return status.Error(codes.InvalidArgument,
 				"unsupported volume capability: only mount access type and single-node access modes are supported")
 		}

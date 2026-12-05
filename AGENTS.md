@@ -104,7 +104,7 @@ can't load config: the Go language version used to build golangci-lint is lower 
 Fix by reinstalling it with the correct toolchain:
 
 ```bash
-GOTOOLCHAIN=auto go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
+GOTOOLCHAIN=auto go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 ```
 
 The pre-commit hook passes `GOTOOLCHAIN=auto` to `golangci-lint run`, but that only affects child processes spawned by lint rules — it does not change the version of Go that golangci-lint itself was compiled with. The binary must be rebuilt to pick up a newer toolchain.
@@ -112,7 +112,7 @@ The pre-commit hook passes `GOTOOLCHAIN=auto` to `golangci-lint run`, but that o
 ## Important Context
 
 - This is a **single-node** driver: no `ControllerPublish/Unpublish`, no `NodeStage/Unstage`
-- The btrfs layer uses CLI (`btrfs` command) via `os/exec`, not kernel ioctls
+- The btrfs layer uses CLI (`btrfs` command) via `os/exec`, not kernel ioctls — except `GetQgroupUsage`, which is on the hot path (kubelet polls it per volume every minute) and reads `/sys/fs/btrfs/<fsid>/qgroups/` using two unprivileged ioctls for the fsid/subvolume ID, falling back to the CLI
 - Quota enforcement uses simple quotas (`--simple`) when available, falls back to traditional qgroups
 - All CSI operations must be **idempotent** per the CSI spec
 - Capacity is enforced via qgroup limits, not filesystem-level sizing

@@ -423,3 +423,91 @@ func TestRealManagerCreateSubvolume_WithNodatacow_ChattrFails(t *testing.T) {
 		t.Errorf("error should mention 'disable cow', got: %v", err)
 	}
 }
+
+// --- sysfs qgroup usage tests ---
+
+// writeSysfsQgroup creates <root>/<fsid>/qgroups/0_<id>/{referenced,exclusive,max_referenced}.
+func writeSysfsQgroup(t *testing.T, root, fsid string, id uint64, rfer, excl, maxRfer string) {
+	t.Helper()
+	dir := filepath.Join(root, fsid, "qgroups", fmt.Sprintf("0_%d", id))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, val := range map[string]string{"referenced": rfer, "exclusive": excl, "max_referenced": maxRfer} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(val+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReadSysfsQgroupUsage(t *testing.T) {
+	root := t.TempDir()
+	writeSysfsQgroup(t, root, "fs-uuid", 11580, "1003520", "4096", "1073741824")
+
+	usage, err := readSysfsQgroupUsage(root, "fs-uuid", 11580)
+	if err != nil {
+		t.Fatalf("readSysfsQgroupUsage: %v", err)
+	}
+	want := QgroupUsage{Referenced: 1003520, Exclusive: 4096, MaxRfer: 1073741824}
+	if *usage != want {
+		t.Fatalf("got %+v, want %+v", *usage, want)
+	}
+}
+
+func TestReadSysfsQgroupUsage_Missing(t *testing.T) {
+	if _, err := readSysfsQgroupUsage(t.TempDir(), "fs-uuid", 257); err == nil {
+		t.Fatal("expected error for missing qgroup directory")
+	}
+}
+
+func stubQgroupSources(t *testing.T, root string, identity func(string) (string, uint64, error),
+	run func(context.Context, string, ...string) (string, error)) {
+	t.Helper()
+	savedRoot, savedIdentity, savedRun := sysfsBtrfsRoot, subvolumeIdentity, runCommand
+	t.Cleanup(func() { sysfsBtrfsRoot, subvolumeIdentity, runCommand = savedRoot, savedIdentity, savedRun })
+	sysfsBtrfsRoot, subvolumeIdentity, runCommand = root, identity, run
+}
+
+// TestGetQgroupUsage_UsesSysfsWithoutExec verifies the steady-state path
+// spawns no btrfs processes: under a tight CPU limit each exec is expensive.
+func TestGetQgroupUsage_UsesSysfsWithoutExec(t *testing.T) {
+	root := t.TempDir()
+	writeSysfsQgroup(t, root, "fs-uuid", 257, "2048", "1024", "4096")
+	stubQgroupSources(t, root,
+		func(string) (string, uint64, error) { return "fs-uuid", 257, nil },
+		func(_ context.Context, name string, args ...string) (string, error) {
+			t.Fatalf("unexpected command: %s %v", name, args)
+			return "", nil
+		})
+
+	usage, err := (&RealManager{}).GetQgroupUsage(context.Background(), "/pool/volumes/v1")
+	if err != nil {
+		t.Fatalf("GetQgroupUsage: %v", err)
+	}
+	want := QgroupUsage{Referenced: 2048, Exclusive: 1024, MaxRfer: 4096}
+	if *usage != want {
+		t.Fatalf("got %+v, want %+v", *usage, want)
+	}
+}
+
+// TestGetQgroupUsage_FallsBackToCLI verifies the CLI path is used when
+// sysfs is unavailable (old kernel, /sys not mounted, quotas just enabled).
+func TestGetQgroupUsage_FallsBackToCLI(t *testing.T) {
+	stubQgroupSources(t, t.TempDir(),
+		func(string) (string, uint64, error) { return "fs-uuid", 257, nil },
+		func(_ context.Context, _ string, args ...string) (string, error) {
+			if args[0] == "subvolume" {
+				return "\tSubvolume ID:\t\t257\n", nil
+			}
+			return "0/257 2048 1024 4096 0\n", nil
+		})
+
+	usage, err := (&RealManager{}).GetQgroupUsage(context.Background(), "/pool/volumes/v1")
+	if err != nil {
+		t.Fatalf("GetQgroupUsage: %v", err)
+	}
+	want := QgroupUsage{Referenced: 2048, Exclusive: 1024, MaxRfer: 4096}
+	if *usage != want {
+		t.Fatalf("got %+v, want %+v", *usage, want)
+	}
+}
